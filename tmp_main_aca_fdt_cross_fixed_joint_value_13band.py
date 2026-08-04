@@ -231,7 +231,7 @@ def main() -> None:
             test_max_samples=1188,
             streaming=False,
             dataset_dir=Path("data/sen12mscr-v2"),
-            num_workers="auto",
+            num_workers=int(os.environ.get("ACA_NUM_WORKERS", "2")),
             scheduler_timing="after_validation",
             output_dir=run_dir,
             resume=resume,
