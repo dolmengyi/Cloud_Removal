@@ -16,7 +16,9 @@ from torch import nn
 import main as shared_main
 from modules.loss_fn import make_clear_net_loss_fn
 from modules.metrics import MAE, PSNR, SAM, SSIM
-from modules.model.ACA_Net_FdtCrossFixedJointValue_13Band import build_model
+from modules.model.ACA_Net_FdtCrossFixedJointValue_13Band import (
+    FdtCrossFixedJointValue13BandNet,
+)
 
 
 _DEFAULT_BUILD_BEST_EPOCH_SELECTOR = shared_main.build_best_epoch_selector
@@ -26,13 +28,28 @@ _DEFAULT_BUILD_EXAMPLE_OUTPUT = shared_main.build_example_output
 _DEFAULT_BUILD_EXAMPLE_PREDICTION = shared_main.build_example_prediction
 
 
-def build_local_model() -> nn.Module:
-    return build_model(
-        sar_channels=2,
-        hsi_channels=13,
-        feat_channels=32,
-        encoder_depth=2,
-        return_details=True,
+def model_variant() -> str:
+    return os.environ.get("FDT_CROSS_VARIANT", "fixed_joint_value").strip().lower()
+
+
+def build_model() -> nn.Module:
+    kwargs = {
+        "sar_channels": 2,
+        "hsi_channels": 13,
+        "feat_channels": 32,
+        "encoder_depth": 2,
+        "return_details": True,
+    }
+    variant = model_variant()
+    if variant in {
+        "fixed_joint",
+        "fixed_joint_value",
+        "fixed_common_key_fixed_joint_value",
+    }:
+        return FdtCrossFixedJointValue13BandNet(**kwargs)
+    raise ValueError(
+        "FDT_CROSS_VARIANT must be one of: fixed_joint_value; "
+        f"got {variant!r}"
     )
 
 
@@ -129,16 +146,21 @@ def build_example_panels(
         ("HSI Comp Mean", _feature_map(details.get("hsi_complement_feat"), sar_map), "gray"),
         ("Residual Mean", _feature_map(details.get("residual"), sar_map), "gray"),
     ]
+    if "feature_after_sar" in details:
+        panels.extend(
+            [
+                ("After SAR Cross", _feature_map(details.get("feature_after_sar"), sar_map), "gray"),
+                ("After HSI Cross", _feature_map(details.get("feature_after_hsi"), sar_map), "gray"),
+            ]
+        )
     if "stage1" in details:
         stage1 = details["stage1"].detach().cpu().float()
         stage1_rgb, _, _ = shared_main.normalize_rgb_triplet(stage1, stage1, stage1)
         panels.extend(
             [
                 ("Stage1 RGB", stage1_rgb, None),
-                ("Hint1 Mean", _feature_map(details.get("hint1"), sar_map), "gray"),
-                ("Hint2 Mean", _feature_map(details.get("hint2"), sar_map), "gray"),
-                ("Common K", _feature_map(details.get("common_key"), sar_map), "gray"),
-                ("Joint V", _feature_map(details.get("joint_value1"), sar_map), "gray"),
+                ("Cross1 Mean", _feature_map(details.get("cross_feature1"), sar_map), "gray"),
+                ("Cross2 Mean", _feature_map(details.get("cross_feature2"), sar_map), "gray"),
             ]
         )
     return tuple(panels)
@@ -155,7 +177,7 @@ def build_example_prediction(model_output) -> torch.Tensor:
 @contextmanager
 def use_local_builds() -> Iterator[None]:
     overrides = {
-        "build_model": build_local_model,
+        "build_model": build_model,
         "build_optimizer": build_optimizer,
         "build_loss": build_loss,
         "build_metrics": build_metrics,
@@ -190,15 +212,11 @@ def resolve_resume_path(run_dir: Path) -> Path | None:
 
 
 def main() -> None:
-    run_name = "aca_fdt_cross_fixed_joint_value_13band"
-    run_dir = Path(
-        os.environ.get(
-            "RUN_DIR",
-            Path("artifacts") / f"{run_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-        )
-    )
+    variant = model_variant()
+    run_name = f"fdt_cross_13band_{variant}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    run_dir = Path(os.environ.get("RUN_DIR", Path("artifacts") / run_name))
     resume = resolve_resume_path(run_dir)
-    print("variant: 2sar_13band_fixed_common_key_fixed_joint_value")
+    print(f"variant: {variant}")
     print(f"output_dir: {run_dir}")
     if resume is not None:
         print(f"resume: {resume}")
