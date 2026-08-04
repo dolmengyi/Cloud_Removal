@@ -48,6 +48,7 @@ def use_local_builds():
 
 def main() -> None:
     run_name = "aca_fdt_cross_fixed_joint_value_13band"
+    dataset_dir = Path(os.environ.get("DATASET_DIR", "data/sen12mscr-v2"))
     run_dir = Path(
         os.environ.get(
             "RUN_DIR",
@@ -64,17 +65,17 @@ def main() -> None:
             batch_size=int(os.environ.get("ACA_BATCH_SIZE", "8")),
             accum_steps=int(os.environ.get("ACA_ACCUM_STEPS", "2")),
             seed=42,
-            max_epochs=1000,
-            train_max_samples=53572,
-            val_max_samples=3588,
-            test_max_samples=3588,
-            streaming=True,
-            dataset_dir=None,
-            num_workers=2,
+            max_epochs=int(os.environ.get("ACA_MAX_EPOCHS", "1000")),
+            train_max_samples=int(os.environ.get("ACA_TRAIN_MAX_SAMPLES", "107143")),
+            val_max_samples=int(os.environ.get("ACA_VAL_MAX_SAMPLES", "7176")),
+            test_max_samples=int(os.environ.get("ACA_TEST_MAX_SAMPLES", "7899")),
+            streaming=False,
+            dataset_dir=dataset_dir,
+            num_workers=os.environ.get("ACA_NUM_WORKERS", "auto"),
             scheduler_timing="after_validation",
             output_dir=run_dir,
             resume=resume,
-            save_every_n_epochs=50,
+            save_every_n_epochs=int(os.environ.get("ACA_SAVE_EVERY_N_EPOCHS", "30")),
             run_test=True,
             num_examples=20,
             example_mode="after_test",
