@@ -48,17 +48,26 @@ class PSNR(nn.Module):
     name = "psnr"
 
     def forward(self, outputs: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        # 스케일 복원: 정규화된 값 → 원래 반사도 [0,~10000]
-        pred = outputs * 2000.0
-        gt = target * 2000.0
+        # # 스케일 복원: 정규화된 값 → 원래 반사도 [0,~10000]
+        # pred = outputs * 2000.0
+        # gt = target * 2000.0
+        #
+        # mse = torch.mean((pred - gt) ** 2)
+        # if mse == 0:
+        #     return torch.tensor(100.0, device=outputs.device)
+        #
+        # return 20.0 * torch.log10(
+        #     torch.tensor(10000.0, device=outputs.device) / torch.sqrt(mse)
+        # )
 
-        mse = torch.mean((pred - gt) ** 2)
-        if mse == 0:
+        # 데이터는 [0, 5] 스케일(=MAE와 동일한 2000/10000 관례)이므로
+        # MAX_VAL=1 공식을 쓰려면 먼저 실제 [0,1] 범위로 되돌려야 한다.
+        real_B = outputs / 5.0
+        fake_B = target / 5.0
+        rmse = torch.sqrt(torch.mean(torch.square(real_B - fake_B)))
+        if rmse == 0:
             return torch.tensor(100.0, device=outputs.device)
-
-        return 20.0 * torch.log10(
-            torch.tensor(10000.0, device=outputs.device) / torch.sqrt(mse)
-        )
+        return 20 * torch.log10(1 / rmse)
 
 
 class SSIM(nn.Module):
