@@ -1055,10 +1055,16 @@ def _save_example_figure(
         raise ValueError("panels must not be empty")
     num_columns = 4 if len(panels) > 4 and len(panels) % 4 == 0 else len(panels)
     num_rows = math.ceil(len(panels) / num_columns)
+    # Multi-line panel titles (e.g. a feature name plus a stats line) need extra row
+    # height and h_pad, or they collide with the row above; single-line titles keep
+    # the original spacing exactly (max_title_lines == 1 below).
+    max_title_lines = max((panel[0].count("\n") + 1 for panel in panels), default=1)
+    row_height = 4 + 0.35 * (max_title_lines - 1)
+    title_kwargs = {} if max_title_lines == 1 else {"fontsize": 9}
     fig, axes = plt.subplots(
         num_rows,
         num_columns,
-        figsize=(3.6 * num_columns, 4 * num_rows),
+        figsize=(3.6 * num_columns, row_height * num_rows),
     )
     fig.suptitle(title, fontsize=11)
     flat_axes = np.atleast_1d(axes).flat
@@ -1072,12 +1078,12 @@ def _save_example_figure(
             ax.imshow(image, **imshow_kwargs)
         else:
             ax.imshow(image, cmap=cmap, **imshow_kwargs)
-        ax.set_title(panel_title)
+        ax.set_title(panel_title, **title_kwargs)
         ax.axis("off")
     for ax in flat_axes:
         ax.axis("off")
 
-    fig.tight_layout()
+    fig.tight_layout(h_pad=1.08 if max_title_lines == 1 else 1.08 + max_title_lines)
     fig.subplots_adjust(top=0.92 if num_rows > 1 else 0.80)
 
     path = output_dir / f"{split_label}_example_{example_index:02d}.png"
