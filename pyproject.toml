@@ -8,6 +8,7 @@ dependencies = [
     "matplotlib>=3.10.8",
     "scikit-learn>=1.5",
     "scipy>=1.14",
+    "tifffile>=2026.7.22",
 ]
 
 [project.optional-dependencies]
