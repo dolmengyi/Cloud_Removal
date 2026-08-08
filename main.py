@@ -1053,7 +1053,16 @@ def _save_example_figure(
 
     if not panels:
         raise ValueError("panels must not be empty")
-    num_columns = 4 if len(panels) > 4 and len(panels) % 4 == 0 else len(panels)
+    # Cramming a large panel set into a single row (the old `% 4 == 0`
+    # fallback) makes them unreadable; wrap anything past 8 panels into a
+    # 4-wide grid regardless of divisibility. Small counts keep the
+    # original single-row layout unchanged.
+    if len(panels) > 8:
+        num_columns = 4
+    elif len(panels) > 4 and len(panels) % 4 == 0:
+        num_columns = 4
+    else:
+        num_columns = len(panels)
     num_rows = math.ceil(len(panels) / num_columns)
     # Multi-line panel titles (e.g. a feature name plus a stats line) need extra row
     # height and h_pad, or they collide with the row above; single-line titles keep
@@ -1067,8 +1076,13 @@ def _save_example_figure(
         figsize=(3.6 * num_columns, row_height * num_rows),
     )
     fig.suptitle(title, fontsize=11)
-    flat_axes = np.atleast_1d(axes).flat
-    for ax, panel in zip(flat_axes, panels):
+    # Materialize into a list rather than zipping the shared flatiter directly:
+    # zip(flat_axes, panels) with panels the shorter sequence silently over-advances
+    # flat_axes by one extra element on the round where panels raises StopIteration
+    # (next(flat_axes) is evaluated before next(panels) each round), leaking one
+    # blank axes that never gets axis("off") applied and renders with a visible box.
+    axes_list = list(np.atleast_1d(axes).flat)
+    for ax, panel in zip(axes_list, panels):
         panel_title, image, cmap = panel[:3]
         imshow_kwargs = {}
         if len(panel) == 5:
@@ -1080,7 +1094,7 @@ def _save_example_figure(
             ax.imshow(image, cmap=cmap, **imshow_kwargs)
         ax.set_title(panel_title, **title_kwargs)
         ax.axis("off")
-    for ax in flat_axes:
+    for ax in axes_list[len(panels):]:
         ax.axis("off")
 
     fig.tight_layout(h_pad=1.08 if max_title_lines == 1 else 1.08 + max_title_lines)
