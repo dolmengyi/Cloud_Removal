@@ -69,6 +69,7 @@ MetricFn = Callable[[torch.Tensor, Batch], torch.Tensor]
 StepRecord = Mapping[str, Any]
 SchedulerTiming = Literal["after_validation", "before_optimizer_step", "after_optimizer_step"]
 MixedPrecision = Literal["off", "fp16", "bf16"]
+ExampleMode = Literal["best", "after_test", "periodic"]
 
 
 @dataclass(slots=True, frozen=True)
@@ -1053,16 +1054,36 @@ def _save_example_figure(
 
     if not panels:
         raise ValueError("panels must not be empty")
-    num_columns = 4 if len(panels) > 4 and len(panels) % 4 == 0 else len(panels)
+    # Cramming a large panel set into a single row (the old `% 4 == 0`
+    # fallback) makes them unreadable; wrap anything past 8 panels into a
+    # 4-wide grid regardless of divisibility. Small counts keep the
+    # original single-row layout unchanged.
+    if len(panels) > 8:
+        num_columns = 4
+    elif len(panels) > 4 and len(panels) % 4 == 0:
+        num_columns = 4
+    else:
+        num_columns = len(panels)
     num_rows = math.ceil(len(panels) / num_columns)
+    # Multi-line panel titles (e.g. a feature name plus a stats line) need extra row
+    # height and h_pad, or they collide with the row above; single-line titles keep
+    # the original spacing exactly (max_title_lines == 1 below).
+    max_title_lines = max((panel[0].count("\n") + 1 for panel in panels), default=1)
+    row_height = 4 + 0.35 * (max_title_lines - 1)
+    title_kwargs = {} if max_title_lines == 1 else {"fontsize": 9}
     fig, axes = plt.subplots(
         num_rows,
         num_columns,
-        figsize=(3.6 * num_columns, 4 * num_rows),
+        figsize=(3.6 * num_columns, row_height * num_rows),
     )
     fig.suptitle(title, fontsize=11)
-    flat_axes = np.atleast_1d(axes).flat
-    for ax, panel in zip(flat_axes, panels):
+    # Materialize into a list rather than zipping the shared flatiter directly:
+    # zip(flat_axes, panels) with panels the shorter sequence silently over-advances
+    # flat_axes by one extra element on the round where panels raises StopIteration
+    # (next(flat_axes) is evaluated before next(panels) each round), leaking one
+    # blank axes that never gets axis("off") applied and renders with a visible box.
+    axes_list = list(np.atleast_1d(axes).flat)
+    for ax, panel in zip(axes_list, panels):
         panel_title, image, cmap = panel[:3]
         imshow_kwargs = {}
         if len(panel) == 5:
@@ -1072,12 +1093,12 @@ def _save_example_figure(
             ax.imshow(image, **imshow_kwargs)
         else:
             ax.imshow(image, cmap=cmap, **imshow_kwargs)
-        ax.set_title(panel_title)
+        ax.set_title(panel_title, **title_kwargs)
         ax.axis("off")
-    for ax in flat_axes:
+    for ax in axes_list[len(panels):]:
         ax.axis("off")
 
-    fig.tight_layout()
+    fig.tight_layout(h_pad=1.08 if max_title_lines == 1 else 1.08 + max_title_lines)
     fig.subplots_adjust(top=0.92 if num_rows > 1 else 0.80)
 
     path = output_dir / f"{split_label}_example_{example_index:02d}.png"
@@ -1456,7 +1477,7 @@ def save_deferred_examples_after_distributed_cleanup(
     *,
     output_dir: Path,
     best_selector: BestEpochSelector,
-    example_mode: Literal["best", "after_test"],
+    example_mode: ExampleMode,
     example_config: ExampleSaveConfig,
 ) -> dict[str, list[Path]]:
     if example_config.num_examples <= 0 or not example_config.splits:
@@ -1487,7 +1508,7 @@ def save_deferred_examples_after_distributed_cleanup(
 
 def should_save_examples_for_epoch(
     *,
-    example_mode: Literal["best", "after_test"],
+    example_mode: ExampleMode,
     best_improved: bool,
     periodic_due: bool,
 ) -> bool:
@@ -1562,14 +1583,14 @@ def validate_main_args(
     *,
     output_dir: str | Path,
     resume: str | Path | None,
-    example_mode: Literal["best", "after_test"],
+    example_mode: ExampleMode,
     save_every_n_epochs: int,
 ) -> tuple[Path, Path | None]:
     resolved_output_dir = Path(output_dir)
     resolved_resume = Path(resume) if resume is not None else None
 
-    if example_mode not in {"best", "after_test"}:
-        raise ValueError("example_mode must be either 'best' or 'after_test'")
+    if example_mode not in {"best", "after_test", "periodic"}:
+        raise ValueError("example_mode must be one of: 'best', 'after_test', 'periodic'")
     if save_every_n_epochs < 0:
         raise ValueError("save_every_n_epochs must be greater than or equal to zero")
 
@@ -1598,7 +1619,7 @@ def handle_training_epoch(
     output_dir: Path,
     best_state: BestState | None,
     best_selector: BestEpochSelector,
-    example_mode: Literal["best", "after_test"],
+    example_mode: ExampleMode,
     example_config: ExampleSaveConfig,
     save_every_n_epochs: int,
     saved_example_epochs: set[int],
@@ -1637,7 +1658,7 @@ def run_training_loop(
     output_dir: Path,
     best_state: BestState | None,
     best_selector: BestEpochSelector,
-    example_mode: Literal["best", "after_test"],
+    example_mode: ExampleMode,
     example_config: ExampleSaveConfig,
     save_every_n_epochs: int,
     initial_history: Sequence[Mapping[str, int | float]] = (),
@@ -1671,7 +1692,7 @@ def finalize_after_training(
     output_dir: Path,
     run_test: bool,
     best_selector: BestEpochSelector,
-    example_mode: Literal["best", "after_test"],
+    example_mode: ExampleMode,
     example_config: ExampleSaveConfig,
     saved_example_epochs: set[int],
 ) -> None:
@@ -1718,7 +1739,7 @@ def main(
     save_every_n_epochs: int = 0,
     run_test: bool = True,
     num_examples: int = 4,
-    example_mode: Literal["best", "after_test"] = "best",
+    example_mode: ExampleMode = "best",
     example_splits: list[str] | None = None,
 ) -> None:
     # main은 "모델/옵티마이저 조립 -> Trainer 실행 -> 결과물 저장"만 담당한다.

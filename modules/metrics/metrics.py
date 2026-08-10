@@ -25,8 +25,12 @@ class MAE(nn.Module):
 
     name = "mae"
 
+    def __init__(self, scale: float = 0.2):
+        super().__init__()
+        self.scale = float(scale)
+
     def forward(self, outputs: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        return torch.mean(torch.abs(outputs - target)) * (2000.0 / 10000.0)
+        return torch.mean(torch.abs(outputs - target)) * self.scale
 
 
 class PSNR(nn.Module):
@@ -47,17 +51,17 @@ class PSNR(nn.Module):
 
     name = "psnr"
 
-    def forward(self, outputs: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        # 스케일 복원: 정규화된 값 → 원래 반사도 [0,~10000]
-        pred = outputs * 2000.0
-        gt = target * 2000.0
+    def __init__(self, data_range: float = 5.0):
+        super().__init__()
+        self.data_range = float(data_range)
 
-        mse = torch.mean((pred - gt) ** 2)
+    def forward(self, outputs: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        mse = torch.mean((outputs - target) ** 2)
         if mse == 0:
             return torch.tensor(100.0, device=outputs.device)
 
         return 20.0 * torch.log10(
-            torch.tensor(10000.0, device=outputs.device) / torch.sqrt(mse)
+            torch.tensor(self.data_range, device=outputs.device) / torch.sqrt(mse)
         )
 
 
@@ -88,9 +92,10 @@ class SSIM(nn.Module):
 
     name = "ssim"
 
-    def __init__(self, window_size: int = 11, sigma: float = 1.5):
+    def __init__(self, window_size: int = 11, sigma: float = 1.5, data_range: float = 5.0):
         super().__init__()
         self.window_size = window_size
+        self.data_range = float(data_range)
 
         # 1D 가우시안 커널 생성
         gauss = torch.tensor(
@@ -107,9 +112,8 @@ class SSIM(nn.Module):
         self.register_buffer("_window_2d", window_2d)
 
     def forward(self, outputs: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        # 스케일 복원
-        pred = outputs * 2000.0
-        gt = target * 2000.0
+        pred = outputs
+        gt = target
 
         # 채널별 독립 계산 (groups=channel)
         channel = pred.size(1)
@@ -130,7 +134,7 @@ class SSIM(nn.Module):
         sigma12 = F.conv2d(pred * gt, window, padding=pad, groups=channel) - mu1_mu2
 
         # 안정화 상수
-        max_val = 10000.0
+        max_val = self.data_range
         C1 = (0.01 * max_val) ** 2  # 10000.0
         C2 = (0.03 * max_val) ** 2  # 90000.0
 
